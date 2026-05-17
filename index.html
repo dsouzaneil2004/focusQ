@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The Focus Queue</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            mono: ['"IBM Plex Mono"', 'monospace'],
+            sans: ['"Instrument Sans"', 'sans-serif'],
+          },
+          colors: {
+            zinc: {
+              950: '#0c0c0f', 900: '#111114', 800: '#1a1a1f',
+              700: '#242429', 600: '#3a3a42', 500: '#6b6b78',
+              400: '#9898a8', 300: '#c4c4d0',
+            },
+            amber:   { 400: '#fbbf24', 300: '#fcd34d' },
+            emerald: { 400: '#34d399', 500: '#10b981' },
+            rose:    { 400: '#fb7185', 500: '#f43f5e' },
+          },
+          keyframes: {
+            slideIn: {
+              '0%':   { opacity: '0', transform: 'translateY(22px) scale(0.96)' },
+              '100%': { opacity: '1', transform: 'translateY(0)    scale(1)'    },
+            },
+            slideOut: {
+              '0%':   { opacity: '1', transform: 'scale(1)    translateX(0)'    },
+              '100%': { opacity: '0', transform: 'scale(0.93) translateX(14px)' },
+            },
+            badgePop: {
+              '0%':   { transform: 'scale(1)'    },
+              '45%':  { transform: 'scale(1.22)' },
+              '100%': { transform: 'scale(1)'    },
+            },
+            fadeUp: {
+              '0%':   { opacity: '0', transform: 'translateY(10px)' },
+              '100%': { opacity: '1', transform: 'translateY(0)'    },
+            },
+          },
+          animation: {
+            'slide-in':  'slideIn 0.42s cubic-bezier(0.16,1,0.3,1) both',
+            'slide-out': 'slideOut 0.28s ease-in forwards',
+            'badge-pop': 'badgePop 0.38s cubic-bezier(0.34,1.56,0.64,1)',
+            'fade-up':   'fadeUp 0.5s cubic-bezier(0.16,1,0.3,1) both',
+            'pulse-slow':'pulse 2.8s cubic-bezier(0.4,0,0.6,1) infinite',
+          },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+
+    body {
+      background-color: #0c0c0f;
+      min-height: 100vh;
+      font-family: 'Instrument Sans', sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* ── Grain texture overlay ────────────────────────── */
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.045'/%3E%3C/svg%3E");
+      background-size: 200px 200px;
+      pointer-events: none;
+      z-index: 0;
+      opacity: 0.4;
+    }
+    .page-content { position: relative; z-index: 1; }
+
+    /* ── Scrollbar ────────────────────────────────────── */
+    ::-webkit-scrollbar { width: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #3a3a42; border-radius: 2px; }
+
+    /* ── Header accent line ───────────────────────────── */
+    .header-line {
+      height: 2px;
+      border-radius: 2px;
+      background: linear-gradient(90deg, #fbbf24 0%, #fb923c 45%, transparent 100%);
+    }
+
+    /* ── Input glow on focus ──────────────────────────── */
+    .input-field {
+      transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+    }
+    .input-field:focus {
+      outline: none;
+      border-color: #fbbf24 !important;
+      background-color: #0f0f13 !important;
+      box-shadow: 0 0 0 3px rgba(251,191,36,0.11), 0 0 22px rgba(251,191,36,0.07);
+    }
+
+    /* ── Add button ───────────────────────────────────── */
+    .btn-add {
+      transition: background-color 0.18s ease, box-shadow 0.2s ease, transform 0.15s ease;
+    }
+    .btn-add:hover:not(:disabled) {
+      box-shadow: 0 0 24px rgba(251,191,36,0.38), 0 6px 16px rgba(0,0,0,0.4);
+      transform: translateY(-1px);
+    }
+    .btn-add:active:not(:disabled) { transform: translateY(0) scale(0.98); }
+
+    /* ── Queue card ───────────────────────────────────── */
+    .queue-card {
+      transition: box-shadow 0.28s ease, transform 0.28s ease;
+      will-change: transform;
+    }
+    .queue-card:hover {
+      transform: translateY(-3px);
+      box-shadow:
+        0 10px 36px rgba(0,0,0,0.5),
+        0 0 0 1px rgba(251,191,36,0.10),
+        0 1px 0  rgba(251,191,36,0.14) inset;
+    }
+
+    /* ── Icon action buttons ──────────────────────────── */
+    .btn-icon {
+      transition: background-color 0.18s ease, border-color 0.18s ease,
+                  color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+    }
+    .btn-icon:hover  { transform: scale(1.12); }
+    .btn-icon:active { transform: scale(0.93); }
+
+    .btn-open:hover {
+      border-color: rgba(251,191,36,0.5) !important;
+      color: #fbbf24 !important;
+      box-shadow: 0 0 12px rgba(251,191,36,0.22);
+    }
+    .btn-done:hover {
+      background-color: rgba(244,63,94,0.22) !important;
+      border-color:     rgba(244,63,94,0.60) !important;
+      box-shadow: 0 0 16px rgba(244,63,94,0.28);
+    }
+
+    /* ── Overflow-safe text in cards ──────────────────── */
+    .url-text {
+      display: block;
+      word-break: break-all;
+      overflow-wrap: break-word;
+      line-height: 1.55;
+      max-width: 100%;
+    }
+    .note-text {
+      display: block;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 100%;
+    }
+
+    /* ── Backlog pill badge ───────────────────────────── */
+    .backlog-pill {
+      background: linear-gradient(135deg, #1c1812 0%, #201b0e 100%);
+      border: 1px solid rgba(251,191,36,0.28);
+    }
+    @keyframes backlogBreath {
+      0%,100% { box-shadow: 0 0 0 1px rgba(251,191,36,0.07), 0 0 16px rgba(251,191,36,0.16), 0 0 38px rgba(251,191,36,0.06); }
+      50%      { box-shadow: 0 0 0 1px rgba(251,191,36,0.14), 0 0 28px rgba(251,191,36,0.30), 0 0 54px rgba(251,191,36,0.12); }
+    }
+    .backlog-pill { animation: backlogBreath 3s ease-in-out infinite; }
+    .backlog-pill:hover {
+      animation-play-state: paused;
+      box-shadow: 0 0 0 1px rgba(251,191,36,0.22), 0 0 32px rgba(251,191,36,0.36), 0 0 64px rgba(251,191,36,0.16);
+    }
+
+    /* ── Empty slot placeholder ───────────────────────── */
+    .slot-empty {
+      border: 1.5px dashed #2a2a32;
+      border-radius: 16px;
+      min-height: 90px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0.45;
+      transition: opacity 0.3s ease, border-color 0.3s ease;
+    }
+    .slot-empty:hover { opacity: 0.65; border-color: #3a3a44; }
+
+    /* ── Empty state ──────────────────────────────────── */
+    .empty-icon-wrap { transition: transform 0.3s ease; }
+    .empty-icon-wrap:hover { transform: scale(1.07) rotate(-3deg); }
+
+    /* ── Error shake ──────────────────────────────────── */
+    @keyframes shake {
+      0%,100% { transform: translateX(0);    }
+      20%      { transform: translateX(-8px); }
+      40%      { transform: translateX(8px);  }
+      60%      { transform: translateX(-5px); }
+      80%      { transform: translateX(5px);  }
+    }
+    .shake { animation: shake 0.42s ease; }
+
+    /* ── Toast pill ───────────────────────────────────── */
+    #toast {
+      transition: opacity 0.28s ease, transform 0.32s cubic-bezier(0.16,1,0.3,1);
+    }
+    #toast.show {
+      opacity: 1 !important;
+      transform: translateX(-50%) translateY(0) !important;
+    }
+
+    /* ── Char-count colour states ─────────────────────── */
+    .char-warn  { color: #fb923c !important; }
+    .char-limit { color: #fb7185 !important; }
+
+    /* ── Slot number ──────────────────────────────────── */
+    .slot-num {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 9px;
+      letter-spacing: 0.08em;
+    }
+
+    /* ── Card animations ──────────────────────────────── */
+    @keyframes slideIn {
+      0%   { opacity: 0; transform: translateY(22px) scale(0.96); }
+      100% { opacity: 1; transform: translateY(0)    scale(1);    }
+    }
+    @keyframes slideOut {
+      0%   { opacity: 1; transform: scale(1)    translateX(0);    }
+      100% { opacity: 0; transform: scale(0.93) translateX(14px); }
+    }
+
+    .card-entering {
+      animation: slideIn 0.42s cubic-bezier(0.16,1,0.3,1) both;
+    }
+    /* card-leaving: pointer-events off so the button can't be double-clicked */
+    .card-leaving {
+      animation: slideOut 0.28s ease-in forwards;
+      pointer-events: none;
+    }
+  </style>
+</head>
+
+<body>
+<div class="page-content max-w-xl mx-auto px-4 py-8 pb-28">
+
+  <!-- ── HEADER ─────────────────────────────────────────────── -->
+  <div class="mb-8 animate-fade-up">
+    <div class="flex items-start justify-between gap-4 mb-1">
+
+      <div class="min-w-0">
+        <div class="flex items-center gap-2 mb-1.5">
+          <span class="font-mono text-amber-400 text-[10px] tracking-widest uppercase opacity-60">v1.2</span>
+          <span class="w-1 h-1 rounded-full bg-zinc-700 inline-block"></span>
+          <span class="font-mono text-zinc-600 text-[10px] tracking-widest uppercase">Focus Mode</span>
+        </div>
+        <h1 class="font-mono text-2xl sm:text-[28px] font-semibold text-zinc-100 tracking-tight leading-tight">
+          The Focus Queue
+        </h1>
+        <p class="text-zinc-500 text-sm mt-1 leading-relaxed">
+          Max&nbsp;3&nbsp;active links.&nbsp; No hoarding.&nbsp; Just action.
+        </p>
+      </div>
+
+      <!-- Backlog badge -->
+      <div id="backlog-badge" class="hidden flex-shrink-0 flex-col items-center gap-1.5 mt-0.5">
+        <div class="backlog-pill rounded-2xl px-4 py-2.5 flex flex-col items-center min-w-[68px] select-none cursor-default">
+          <span id="backlog-count" class="font-mono text-amber-400 text-xl font-semibold leading-none tabular-nums">0</span>
+          <span class="font-mono text-amber-400/50 text-[9px] uppercase tracking-widest mt-1">waiting</span>
+        </div>
+        <span class="font-mono text-zinc-700 text-[9px] uppercase tracking-widest">Backlog</span>
+      </div>
+    </div>
+    <div class="header-line mt-4"></div>
+  </div>
+
+  <!-- ── INPUT FORM ─────────────────────────────────────────── -->
+  <div class="bg-zinc-800/50 border border-zinc-700/60 rounded-2xl p-4 sm:p-5 mb-6 backdrop-blur-sm animate-fade-up" style="animation-delay:0.07s">
+
+    <!-- URL -->
+    <div class="mb-3">
+      <label for="input-url" class="font-mono text-zinc-500 text-[10px] uppercase tracking-widest block mb-1.5">URL / Link</label>
+      <div class="relative">
+        <span class="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-600 pointer-events-none">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+          </svg>
+        </span>
+        <input
+          id="input-url"
+          type="url"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="https://example.com/interesting-article"
+          class="input-field w-full bg-zinc-900/90 border border-zinc-700 rounded-xl pl-9 pr-4 py-2.5 text-zinc-200 text-sm placeholder-zinc-700 font-mono"
+        />
+      </div>
+      <p id="url-error" class="text-rose-400 font-mono text-[10px] mt-1.5 hidden">
+        <svg class="inline-block mr-1" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+        </svg>
+        Please enter a valid http/https URL.
+      </p>
+    </div>
+
+    <!-- Note -->
+    <div class="mb-4">
+      <label for="input-note" class="font-mono text-zinc-500 text-[10px] uppercase tracking-widest block mb-1.5">
+        Why are you saving this?
+        <span class="text-zinc-700 normal-case font-sans ml-1">(max 50 chars)</span>
+      </label>
+      <div class="relative">
+        <input
+          id="input-note"
+          type="text"
+          maxlength="50"
+          autocomplete="off"
+          placeholder="e.g. Read before Thursday's meeting"
+          class="input-field w-full bg-zinc-900/90 border border-zinc-700 rounded-xl px-4 pr-12 py-2.5 text-zinc-200 text-sm placeholder-zinc-700"
+        />
+        <span id="char-count" class="absolute right-3 top-1/2 -translate-y-1/2 font-mono text-[10px] text-zinc-600 select-none tabular-nums transition-colors duration-200">50</span>
+      </div>
+    </div>
+
+    <!-- Submit -->
+    <button id="btn-add" class="btn-add w-full bg-amber-400 hover:bg-amber-300 text-zinc-950 font-mono font-semibold text-sm tracking-wide rounded-xl py-3 flex items-center justify-center gap-2">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="12" y1="5" x2="12" y2="19"/>
+        <line x1="5" y1="12" x2="19" y2="12"/>
+      </svg>
+      Add to Queue
+    </button>
+  </div>
+
+  <!-- ── QUEUE SECTION HEADER ────────────────────────────────── -->
+  <div class="flex items-center justify-between mb-3">
+    <div class="flex items-center gap-2">
+      <span class="font-mono text-zinc-500 text-[10px] uppercase tracking-widest">Active Queue</span>
+      <span id="active-counter" class="font-mono text-[10px] bg-zinc-800/80 border border-zinc-700 text-zinc-500 rounded-full px-2 py-0.5 tabular-nums transition-all duration-300">0 / 3</span>
+    </div>
+    <div class="flex items-center gap-1.5">
+      <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block animate-pulse-slow"></span>
+      <span class="font-mono text-zinc-700 text-[10px] uppercase tracking-widest">Live</span>
+    </div>
+  </div>
+
+  <!-- ── QUEUE SLOTS ─────────────────────────────────────────── -->
+  <div id="queue-container" class="flex flex-col gap-3"></div>
+
+  <!-- ── EMPTY STATE ─────────────────────────────────────────── -->
+  <div id="empty-state" class="hidden text-center py-16 px-4">
+    <div class="empty-icon-wrap w-14 h-14 rounded-2xl bg-zinc-800/80 border border-zinc-700/80 flex items-center justify-center mx-auto mb-5 cursor-default">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#3a3a46" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
+        <polyline points="22 4 12 14.01 9 11.01"/>
+      </svg>
+    </div>
+    <p class="font-mono text-zinc-300 text-sm font-medium mb-2">Your queue is clear.</p>
+    <p class="text-zinc-600 text-sm leading-relaxed max-w-[240px] mx-auto">
+      Deep breath. Go find something worth&nbsp;saving.
+    </p>
+  </div>
+
+</div>
+
+<!-- ── TOAST ──────────────────────────────────────────────────── -->
+<div
+  id="toast"
+  class="fixed bottom-6 left-1/2 opacity-0 z-50 pointer-events-none"
+  style="transform: translateX(-50%) translateY(14px);"
+  role="status" aria-live="polite"
+>
+  <div class="bg-zinc-800/95 backdrop-blur-md border border-zinc-700/80 rounded-full px-5 py-2.5 shadow-2xl flex items-center gap-2.5">
+    <span id="toast-icon" class="text-sm leading-none select-none">📥</span>
+    <span id="toast-msg"  class="font-mono text-zinc-200 text-xs whitespace-nowrap"></span>
+  </div>
+</div>
+
+<script>
+  /* ── Storage ──────────────────────────────────────────────── */
+  const ACTIVE_KEY  = 'fq_active_v2';
+  const BACKLOG_KEY = 'fq_backlog_v2';
+  const load    = k => { try { return JSON.parse(localStorage.getItem(k)) || []; } catch { return []; } };
+  const persist = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+
+  /* ── State ────────────────────────────────────────────────── */
+  let active  = load(ACTIVE_KEY);
+  let backlog = load(BACKLOG_KEY);
+
+  /* ── Utilities ────────────────────────────────────────────── */
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+  function isValidUrl(s) {
+    try { const u = new URL(s); return u.protocol === 'http:' || u.protocol === 'https:'; }
+    catch { return false; }
+  }
+
+  function domain(url) {
+    try { return new URL(url).hostname.replace(/^www\./, ''); }
+    catch { return url; }
+  }
+
+  function fmtDate(ts) {
+    if (!ts) return '';
+    const d = new Date(ts);
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+      + ' · '
+      + d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+  }
+
+  function esc(s) {
+    return String(s)
+      .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+      .replace(/"/g,'&quot;').replace(/'/g,'&#039;');
+  }
+  const safeHref = url => (isValidUrl(url) ? esc(url) : '#');
+
+  /* ── Toast ────────────────────────────────────────────────── */
+  let _toastTimer;
+  function showToast(msg, icon = '📥', ms = 3000) {
+    const el = document.getElementById('toast');
+    document.getElementById('toast-msg').textContent  = msg;
+    document.getElementById('toast-icon').textContent = icon;
+    el.classList.add('show');
+    clearTimeout(_toastTimer);
+    _toastTimer = setTimeout(() => el.classList.remove('show'), ms);
+  }
+
+  /* ── HUD (badge + counter) ────────────────────────────────── */
+  function updateHUD() {
+    const badge   = document.getElementById('backlog-badge');
+    const countEl = document.getElementById('backlog-count');
+    const prev    = parseInt(countEl.textContent) || 0;
+
+    document.getElementById('active-counter').textContent = `${active.length} / 3`;
+
+    if (backlog.length > 0) {
+      badge.classList.remove('hidden');
+      badge.classList.add('flex');
+      if (backlog.length !== prev) {
+        countEl.textContent = backlog.length;
+        countEl.style.animation = 'none';
+        void countEl.offsetWidth;
+        countEl.style.animation = '';
+        countEl.classList.add('animate-badge-pop');
+        countEl.addEventListener('animationend', () => countEl.classList.remove('animate-badge-pop'), { once: true });
+      }
+    } else {
+      badge.classList.add('hidden');
+      badge.classList.remove('flex');
+    }
+  }
+
+  /* ── Build card DOM node ──────────────────────────────────── */
+  function buildCard(item, index) {
+    const card = document.createElement('div');
+    card.className = 'queue-card card-entering bg-zinc-800/65 border border-zinc-700/70 rounded-2xl p-4 backdrop-blur-sm';
+    card.dataset.id = item.id;
+
+    const dom  = domain(item.url);
+    const slot = `0${index + 1}`;
+    const noteLine = item.note
+      ? `<p class="note-text text-zinc-200 text-sm font-medium leading-snug mb-1.5">${esc(item.note)}</p>`
+      : '';
+
+    card.innerHTML = `
+      <div class="flex items-start gap-3 min-w-0">
+        <div class="flex-shrink-0 w-7 h-7 rounded-lg bg-zinc-900/80 border border-zinc-700/80 flex items-center justify-center mt-0.5">
+          <span class="slot-num text-zinc-600">${slot}</span>
+        </div>
+        <div class="flex-1 min-w-0">
+          <span class="font-mono text-amber-400/70 text-[10px] uppercase tracking-widest block mb-1 truncate" title="${esc(dom)}">${esc(dom)}</span>
+          ${noteLine}
+          <span class="url-text font-mono text-zinc-600 text-[10px]">${esc(item.url)}</span>
+        </div>
+        <div class="flex flex-col gap-2 flex-shrink-0 ml-1">
+          <a href="${safeHref(item.url)}" target="_blank" rel="noopener noreferrer" title="Open link in new tab"
+             class="btn-icon btn-open w-8 h-8 rounded-xl bg-zinc-900/80 border border-zinc-700 text-zinc-500 flex items-center justify-center">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+              <polyline points="15 3 21 3 21 9"/>
+              <line x1="10" y1="14" x2="21" y2="3"/>
+            </svg>
+          </a>
+          <button class="btn-icon btn-done w-8 h-8 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-400 flex items-center justify-center"
+                  title="Mark done &amp; remove" data-action="delete" data-id="${item.id}">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="20 6 9 17 4 12"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div class="flex items-center gap-1.5 mt-3 pt-3 border-t border-zinc-700/40">
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#3a3a42" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
+        </svg>
+        <span class="font-mono text-zinc-700 text-[10px] tracking-wide">${fmtDate(item.addedAt)}</span>
+      </div>
+    `;
+    return card;
+  }
+
+  /* ── Render ───────────────────────────────────────────────── */
+  function render() {
+    const container  = document.getElementById('queue-container');
+    const emptyState = document.getElementById('empty-state');
+
+    updateHUD();
+    container.innerHTML = '';
+
+    if (active.length === 0) {
+      emptyState.classList.remove('hidden');
+    } else {
+      emptyState.classList.add('hidden');
+      active.forEach((item, i) => container.appendChild(buildCard(item, i)));
+    }
+
+    // Ghost placeholders for open slots
+    for (let i = active.length; i < 3; i++) {
+      const ghost = document.createElement('div');
+      ghost.className = 'slot-empty';
+      ghost.innerHTML = `<span class="font-mono text-zinc-700 text-[10px]">— slot ${i + 1} open —</span>`;
+      container.appendChild(ghost);
+    }
+  }
+
+  /* ── Delete ───────────────────────────────────────────────── */
+  /*
+   * FIX: The previous version used `animationend` to trigger commit().
+   * That event BUBBLES — so it could fire from a child element's animation
+   * (e.g. the still-running card-entering animation on a freshly-added card),
+   * calling commit() immediately before the slide-out finished, which left
+   * the state array and DOM out of sync and made the button appear broken.
+   *
+   * Solution: remove card-entering first (cancels that animation), add
+   * card-leaving, then use setTimeout(commit, 300) — 20ms past the 0.28s
+   * slideOut so the last frame always completes before we mutate state.
+   */
+  function deleteItem(id) {
+    const card = document.querySelector(`.queue-card[data-id="${id}"]`);
+
+    function commit() {
+      active = active.filter(i => i.id !== id);
+      if (backlog.length > 0 && active.length < 3) {
+        active.push(backlog.shift());
+        persist(BACKLOG_KEY, backlog);
+        showToast('Next item promoted from backlog', '⬆️');
+      }
+      persist(ACTIVE_KEY, active);
+      render();
+    }
+
+    if (card) {
+      card.classList.remove('card-entering'); // cancel any in-progress enter animation
+      card.classList.add('card-leaving');
+      setTimeout(commit, 300);               // 300ms > 280ms slideOut duration
+    } else {
+      commit();
+    }
+  }
+
+  /* ── Add item ─────────────────────────────────────────────── */
+  function addItem() {
+    const urlEl  = document.getElementById('input-url');
+    const noteEl = document.getElementById('input-note');
+    const errEl  = document.getElementById('url-error');
+
+    const rawUrl = urlEl.value.trim();
+    const note   = noteEl.value.trim().slice(0, 50);
+
+    if (!isValidUrl(rawUrl)) {
+      errEl.classList.remove('hidden');
+      urlEl.classList.add('shake');
+      urlEl.addEventListener('animationend', () => urlEl.classList.remove('shake'), { once: true });
+      urlEl.focus();
+      return;
+    }
+    errEl.classList.add('hidden');
+
+    const item = { id: uid(), url: rawUrl, note, addedAt: Date.now() };
+
+    if (active.length < 3) {
+      active.push(item);
+      persist(ACTIVE_KEY, active);
+      showToast('Added to active queue', '✅');
+    } else {
+      backlog.push(item);
+      persist(BACKLOG_KEY, backlog);
+      showToast(`Sent to backlog — ${backlog.length} item${backlog.length !== 1 ? 's' : ''} waiting`, '📥');
+    }
+
+    urlEl.value  = '';
+    noteEl.value = '';
+    const cc = document.getElementById('char-count');
+    cc.textContent = '50';
+    cc.classList.remove('char-warn', 'char-limit');
+    urlEl.focus();
+
+    render();
+  }
+
+  /* ── Event wiring ─────────────────────────────────────────── */
+  document.getElementById('btn-add').addEventListener('click', addItem);
+
+  ['input-url', 'input-note'].forEach(id =>
+    document.getElementById(id).addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); addItem(); }
+    })
+  );
+
+  document.getElementById('input-note').addEventListener('input', function () {
+    const rem = 50 - this.value.length;
+    const el  = document.getElementById('char-count');
+    el.textContent = rem;
+    el.classList.remove('char-warn', 'char-limit');
+    if      (rem <= 0)  el.classList.add('char-limit');
+    else if (rem <= 12) el.classList.add('char-warn');
+  });
+
+  document.getElementById('input-url').addEventListener('input', () =>
+    document.getElementById('url-error').classList.add('hidden')
+  );
+
+  document.getElementById('queue-container').addEventListener('click', e => {
+    const btn = e.target.closest('[data-action="delete"]');
+    if (btn) deleteItem(btn.dataset.id);
+  });
+
+  /* ── Init ─────────────────────────────────────────────────── */
+  render();
+  document.getElementById('input-url').focus();
+</script>
+</body>
+</html>
